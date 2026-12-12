@@ -1,10 +1,10 @@
 /* ============================================================
- * FAKE DATA EDITOR - aurora-coffee.space
+ * FAKE DATA EDITOR - aurora-coffee.space (v3)
  * - Fake số dư / thống kê (/api/member/index)
- * - Fake lịch sử rút tiền (/api/withdraw/index)
+ * - Fake lịch sử rút tiền (/api/withdraw/index) - MỚI NHẤT LÊN ĐẦU
  * - Chỉnh số TK (tự mask), thời gian, số tiền
  * - Double-click để mở menu
- * - Nút "Áp dụng ngay" patch DOM/state không cần reload
+ * - "Ap dung ngay" patch DOM/state không cần reload
  * ============================================================ */
 (function () {
     'use strict';
@@ -34,6 +34,7 @@
         } catch { return new Date(); }
     };
     const num = v => Number(v) || 0;
+    const sortByNewest = arr => arr.slice().sort((a, b) => (b.id || 0) - (a.id || 0));
 
     // ===== STATE =====
     let H;
@@ -44,14 +45,14 @@
             money: 500000, amount: 500000, fee: 35000, net_amount: 465000,
             bank_name: "TPBank",
             card_user: "NGUYEN BAO THIEN NHAN",
-            card_number: "*******8888",
-            card_number_raw: "86282788888",
+            card_number: "*******8888", card_number_raw: "86282788888",
             status: 1, status_text: "Thành công",
             note: "fake",
             create_time: nowStr(), update_time: nowStr()
         }];
     }
     H.forEach(r => { if (!r.card_number_raw) r.card_number_raw = String(r.card_number || '').replace(/\*/g, '') || '86282788888'; });
+    H = sortByNewest(H);
     window.__H = H;
 
     let M;
@@ -59,20 +60,15 @@
     if (!M || typeof M !== 'object') {
         M = {
             phone: "0777873060",
-            money: 11696,
-            frozen_money: 0,
+            money: 11696, frozen_money: 0,
             ticket: 0, coin: 0, vip: 0,
             spread: "9B328M",
-            all_withdraw: 25000,
-            all_pay: 120000,
-            all_revenue: 8696,
-            reach_status: 1,
-            reach_time: 0,
+            all_withdraw: 25000, all_pay: 120000, all_revenue: 8696,
+            reach_status: 1, reach_time: 0,
             card_user: "NGUYEN BAO THIEN NHAN",
-            card_number: "29264411",
-            card_number_raw: "29264411",
-            bank_id: 5,
-            extend: null
+            card_number: "29264411", card_number_raw: "29264411",
+            bank_id: 5, extend: null,
+            money_old: 11696  // để applyNow biết số cũ
         };
     }
     if (!M.card_number_raw) M.card_number_raw = String(M.card_number || '').replace(/\*/g, '') || '';
@@ -83,12 +79,16 @@
 
     // ===== FAKE RESPONSE =====
     const fakeWithdraw = j => {
-        if (j && j.data) j.data.withdraw = JSON.parse(JSON.stringify(window.__H));
+        if (j && j.data) {
+            // luôn sort mới nhất lên đầu trước khi trả
+            j.data.withdraw = sortByNewest(JSON.parse(JSON.stringify(window.__H)));
+        }
         return j;
     };
     const fakeMember = j => {
         if (j && j.data && j.data.userinfo) {
             const u = j.data.userinfo, F = window.__M;
+            if (!F.money_old) F.money_old = u.money;  // lưu số cũ lần đầu
             ['money','frozen_money','ticket','coin','vip','all_withdraw','all_pay','all_revenue','reach_status','reach_time']
                 .forEach(k => { if (k in F) u[k] = F[k]; });
             if (F.card_number) u.card_number = F.card_number;
@@ -143,6 +143,84 @@
     FakeXHR.prototype = OrigXHR.prototype;
     window.XMLHttpRequest = FakeXHR;
 
+    // ===== APPLY NOW =====
+    function applyNow() {
+        const Md = window.__M;
+        let patched = 0;
+
+        // 1. Patch Vue 2 state
+        try {
+            const rootEl = document.querySelector('#app');
+            const vm = rootEl && rootEl.__vue__;
+            if (vm) {
+                const keys = ['money','frozen_money','all_withdraw','all_pay','all_revenue','ticket','coin','vip'];
+                const patch = (obj, depth = 0) => {
+                    if (!obj || typeof obj !== 'object' || depth > 6) return;
+                    for (const k of Object.keys(obj)) {
+                        if (keys.includes(k)) {
+                            try { vm.$set(obj, k, Md[k]); patched++; } catch {}
+                        } else if (typeof obj[k] === 'object' && obj[k] !== null) {
+                            patch(obj[k], depth + 1);
+                        }
+                    }
+                };
+                if (vm.$data) patch(vm.$data);
+                if (vm.$store && vm.$store.state) patch(vm.$store.state);
+                vm.$forceUpdate();
+            }
+        } catch (e) { console.warn('Vue2 patch fail:', e); }
+
+        // 2. Patch Pinia
+        try {
+            const hook = window.__VUE_DEVTOOLS_GLOBAL_HOOK__;
+            const pinia = hook && hook.apps && hook.apps[0] && hook.apps[0].app && hook.apps[0].app._context && hook.apps[0].app._context.provides && hook.apps[0].app._context.provides.pinia;
+            if (pinia && pinia.state && pinia.state.value) {
+                const keys = ['money','frozen_money','all_withdraw','all_pay','all_revenue','ticket','coin','vip'];
+                const patch = (obj, depth = 0) => {
+                    if (!obj || typeof obj !== 'object' || depth > 6) return;
+                    for (const k of Object.keys(obj)) {
+                        if (keys.includes(k)) {
+                            try { obj[k] = Md[k]; patched++; } catch {}
+                        } else if (typeof obj[k] === 'object' && obj[k] !== null) {
+                            patch(obj[k], depth + 1);
+                        }
+                    }
+                };
+                patch(pinia.state.value);
+            }
+        } catch (e) { console.warn('Pinia patch fail:', e); }
+
+        // 3. Patch DOM text: thay số cũ bằng số mới
+        try {
+            const oldNum = Number(Md.money_old) || 0;
+            const newNum = Number(Md.money) || 0;
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            let n;
+            const candidates = [];
+            while ((n = walker.nextNode())) {
+                const t = n.nodeValue.trim();
+                const clean = t.replace(/[,\s.]/g, '');
+                if (/^\d+$/.test(clean)) {
+                    const v = Number(clean);
+                    if (v === oldNum || v === newNum) candidates.push(n);
+                }
+            }
+            candidates.forEach(node => {
+                node.nodeValue = node.nodeValue.replace(
+                    /(\d{1,3}(?:[,\s.]\d{3})+|\d+)/g,
+                    m => {
+                        const clean = m.replace(/[,\s.]/g, '');
+                        if (Number(clean) === oldNum) return newNum.toLocaleString('en-US');
+                        return m;
+                    }
+                );
+            });
+            console.log('[PATCH] DOM replaced:', candidates.length);
+        } catch (e) { console.warn('DOM patch fail:', e); }
+
+        alert('Đã áp dụng.\nState fields patched: ' + patched + '\nNếu UI chưa đổi → bấm "Luu & Reload".');
+    }
+
     // ===== UI =====
     const CSS_INPUT = 'padding:5px;background:#111;color:#fff;border:1px solid #444;border-radius:3px;font-family:Arial,sans-serif;font-size:13px;width:100%;box-sizing:border-box;';
     const CSS_LABEL = 'font-size:11px;color:#aaa;';
@@ -186,101 +264,35 @@
     }
 
     function buildWithdrawList() {
-        let html = `<h4 style="margin:12px 0 6px;color:#4ade80;font-family:Arial,sans-serif;">LICH SU RUT TIEN</h4>`;
-        window.__H.forEach((r, i) => {
+        // sort mới nhất lên đầu
+        const sorted = sortByNewest(window.__H);
+        let html = `<h4 style="margin:12px 0 6px;color:#4ade80;font-family:Arial,sans-serif;">LICH SU RUT TIEN (moi nhat tren dau)</h4>`;
+        sorted.forEach((r, i) => {
+            // i ở đây là index trong mảng sorted -> cần map về index thật trong __H
+            const realIdx = window.__H.findIndex(x => x.id === r.id);
             html += `<div style="${CSS_BOX}">
-                <input data-t="w" data-i="${i}" data-f="money" type="number" value="${r.money}" placeholder="Tien" style="${CSS_INPUT}">
-                <input data-t="w" data-i="${i}" data-f="fee" type="number" value="${r.fee}" placeholder="Phi" style="${CSS_INPUT}">
-                <input data-t="w" data-i="${i}" data-f="net_amount" type="number" value="${r.net_amount}" placeholder="Thuc nhan" style="${CSS_INPUT}">
-                <input data-t="w" data-i="${i}" data-f="status" type="number" value="${r.status}" placeholder="Status" style="${CSS_INPUT}">
+                <input data-t="w" data-i="${realIdx}" data-f="money" type="number" value="${r.money}" placeholder="Tien" style="${CSS_INPUT}">
+                <input data-t="w" data-i="${realIdx}" data-f="fee" type="number" value="${r.fee}" placeholder="Phi" style="${CSS_INPUT}">
+                <input data-t="w" data-i="${realIdx}" data-f="net_amount" type="number" value="${r.net_amount}" placeholder="Thuc nhan" style="${CSS_INPUT}">
+                <input data-t="w" data-i="${realIdx}" data-f="status" type="number" value="${r.status}" placeholder="Status" style="${CSS_INPUT}">
                 <div style="grid-column:1/-1;display:flex;flex-direction:column;gap:2px;">
                     <span style="${CSS_LABEL}">So TK (nhap so that, tu an)</span>
-                    <input data-t="w" data-i="${i}" data-f="card_number_raw" type="text" value="${r.card_number_raw || ''}" style="${CSS_INPUT}">
+                    <input data-t="w" data-i="${realIdx}" data-f="card_number_raw" type="text" value="${r.card_number_raw || ''}" style="${CSS_INPUT}">
                     <span style="font-size:11px;color:#6cf;">Hien thi: <b>${maskCard(r.card_number_raw)}</b></span>
                 </div>
                 <div style="${CSS_FIELD}">
                     <span style="${CSS_LABEL}">create_time</span>
-                    <input data-t="w" data-i="${i}" data-f="create_time" type="text" value="${r.create_time}" placeholder="HH:mm DD-MM-YYYY" style="${CSS_INPUT}">
+                    <input data-t="w" data-i="${realIdx}" data-f="create_time" type="text" value="${r.create_time}" placeholder="HH:mm DD-MM-YYYY" style="${CSS_INPUT}">
                 </div>
                 <div style="${CSS_FIELD}">
                     <span style="${CSS_LABEL}">update_time</span>
-                    <input data-t="w" data-i="${i}" data-f="update_time" type="text" value="${r.update_time}" placeholder="HH:mm DD-MM-YYYY" style="${CSS_INPUT}">
+                    <input data-t="w" data-i="${realIdx}" data-f="update_time" type="text" value="${r.update_time}" placeholder="HH:mm DD-MM-YYYY" style="${CSS_INPUT}">
                 </div>
-                <button data-t="w" data-d="${i}" style="grid-column:1/-1;${CSS_BTN}">Xoa</button>
+                <button data-t="w" data-d="${realIdx}" style="grid-column:1/-1;${CSS_BTN}">Xoa</button>
             </div>`;
         });
         html += `<button id="__add_w" style="width:100%;padding:6px;background:#2563eb;color:#fff;border:0;border-radius:5px;cursor:pointer;font-family:Arial,sans-serif;">+ Them dong rut</button>`;
         return html;
-    }
-
-    // ===== APPLY NOW: patch DOM + state không cần reload =====
-    function applyNow() {
-        const Md = window.__M;
-
-        // 1. Patch Vue 2 root instance state
-        let patched = false;
-        try {
-            const rootEl = document.querySelector('#app');
-            const vm = rootEl && rootEl.__vue__;
-            if (vm) {
-                const patch = (obj, depth = 0) => {
-                    if (!obj || typeof obj !== 'object' || depth > 6) return;
-                    for (const k of Object.keys(obj)) {
-                        if (['money','frozen_money','all_withdraw','all_pay','all_revenue','ticket','coin','vip'].includes(k)) {
-                            try { vm.$set(obj, k, Md[k]); patched = true; } catch {}
-                        } else if (typeof obj[k] === 'object' && obj[k] !== null) {
-                            patch(obj[k], depth + 1);
-                        }
-                    }
-                };
-                if (vm.$data) patch(vm.$data);
-                if (vm.$store && vm.$store.state) patch(vm.$store.state);
-                vm.$forceUpdate();
-            }
-        } catch (e) { console.warn('[PATCH] Vue2 fail:', e); }
-
-        // 2. Patch Pinia
-        try {
-            const hook = window.__VUE_DEVTOOLS_GLOBAL_HOOK__;
-            const pinia = hook && hook.apps && hook.apps[0] && hook.apps[0].app && hook.apps[0].app._context && hook.apps[0].app._context.provides && hook.apps[0].app._context.provides.pinia;
-            if (pinia && pinia.state && pinia.state.value) {
-                const patch = (obj, depth = 0) => {
-                    if (!obj || typeof obj !== 'object' || depth > 6) return;
-                    for (const k of Object.keys(obj)) {
-                        if (['money','frozen_money','all_withdraw','all_pay','all_revenue','ticket','coin','vip'].includes(k)) {
-                            try { obj[k] = Md[k]; patched = true; } catch {}
-                        } else if (typeof obj[k] === 'object' && obj[k] !== null) {
-                            patch(obj[k], depth + 1);
-                        }
-                    }
-                };
-                patch(pinia.state.value);
-            }
-        } catch (e) { console.warn('[PATCH] Pinia fail:', e); }
-
-        // 3. Patch text DOM: thay số tiền cũ bằng money mới
-        try {
-            const oldStr = String(Md.money_old || '');
-            const newStr = Number(Md.money).toLocaleString('en-US');
-            // Tìm text node có dạng số tiền
-            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-            let n, count = 0;
-            const candidates = [];
-            while ((n = walker.nextNode())) {
-                const t = n.nodeValue.trim();
-                if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t) || /^\d{4,}(\.\d+)?$/.test(t)) {
-                    candidates.push(n);
-                }
-            }
-            // Thay candidate đầu tiên (thường là số dư chính)
-            if (candidates.length && Md.money) {
-                candidates[0].nodeValue = newStr;
-                count = 1;
-            }
-            console.log('[PATCH] DOM candidates:', candidates.length, '| replaced:', count);
-        } catch (e) { console.warn('[PATCH] DOM fail:', e); }
-
-        alert('Đã áp dụng.\nState patched: ' + (patched ? 'YES' : 'NO') + '\nNếu UI chưa đổi → bấm "Luu & Reload".');
     }
 
     // ===== MENU =====
@@ -307,13 +319,12 @@
                     <button id="__s" style="flex:1;padding:8px;background:#16a34a;color:#fff;border:0;border-radius:5px;cursor:pointer;font-family:Arial,sans-serif;">Luu & Reload</button>
                     <button id="__c" style="flex:1;padding:8px;background:#555;color:#fff;border:0;border-radius:5px;cursor:pointer;font-family:Arial,sans-serif;">Dong</button>
                 </div>
-                <p style="margin:10px 0 0;color:#fbbf24;font-size:12px;">So TK nhap vao se tu an thanh *******XXXX. Time: HH:mm DD-MM-YYYY.</p>
+                <p style="margin:10px 0 0;color:#fbbf24;font-size:12px;">So TK nhap vao se tu an thanh *******XXXX. Time: HH:mm DD-MM-YYYY. Moi nhat tren dau.</p>
             `;
             bind();
         }
 
         function bind() {
-            // Input events
             p.querySelectorAll('input').forEach(inp => {
                 inp.addEventListener('input', () => {
                     const t = inp.dataset.t, f = inp.dataset.f, i = inp.dataset.i;
@@ -357,7 +368,6 @@
                 }
             });
 
-            // Xóa dòng
             p.querySelectorAll('button[data-d]').forEach(b => {
                 b.addEventListener('click', () => {
                     window.__H.splice(+b.dataset.d, 1);
@@ -366,11 +376,11 @@
                 });
             });
 
-            // Thêm dòng
             const addBtn = p.querySelector('#__add_w');
             if (addBtn) addBtn.addEventListener('click', () => {
                 const t = nowStr();
-                window.__H.push({
+                // dùng unshift để chèn lên đầu
+                window.__H.unshift({
                     id: Date.now(), order_sn: "W" + Date.now(),
                     money: 0, amount: 0, fee: 0, net_amount: 0,
                     bank_name: "TPBank",
@@ -384,17 +394,12 @@
                 renderAll();
             });
 
-            // Apply now
             p.querySelector('#__apply').addEventListener('click', applyNow);
-
-            // Save + reload
             p.querySelector('#__s').addEventListener('click', () => {
                 saveW(); saveM();
                 ov.remove();
                 location.reload();
             });
-
-            // Close
             p.querySelector('#__c').addEventListener('click', () => ov.remove());
         }
 
