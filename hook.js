@@ -1,11 +1,19 @@
+/* ============================================================
+ * FAKE DATA EDITOR - aurora-coffee.space
+ * - Fake số dư / thống kê (/api/member/index)
+ * - Fake lịch sử rút tiền (/api/withdraw/index)
+ * - Chỉnh số TK (tự mask), thời gian, số tiền
+ * - Double-click để mở menu
+ * - Nút "Áp dụng ngay" patch DOM/state không cần reload
+ * ============================================================ */
 (function () {
     'use strict';
 
-    // ===== CẤU HÌNH =====
+    // ===== CONFIG =====
     const TARGET_WITHDRAW = '/api/withdraw/index';
     const TARGET_MEMBER   = '/api/member/index';
-    const STORE_WITHDRAW  = '__fwh';      // history rút tiền
-    const STORE_MEMBER    = '__fmh';      // member info (số dư...)
+    const STORE_W = '__fwh';
+    const STORE_M = '__fmh';
 
     // ===== HELPERS =====
     const pad = n => String(n).padStart(2, '0');
@@ -28,39 +36,32 @@
     const num = v => Number(v) || 0;
 
     // ===== STATE =====
-    // History rút tiền
     let H;
-    try { H = JSON.parse(localStorage.getItem(STORE_WITHDRAW) || '[]'); } catch { H = []; }
+    try { H = JSON.parse(localStorage.getItem(STORE_W) || '[]'); } catch { H = []; }
     if (!Array.isArray(H) || !H.length) {
         H = [{
-            id: 1,
-            order_sn: "W" + Date.now(),
-            money: 500000, amount: 500000,
-            fee: 35000, net_amount: 465000,
+            id: 1, order_sn: "W" + Date.now(),
+            money: 500000, amount: 500000, fee: 35000, net_amount: 465000,
             bank_name: "TPBank",
             card_user: "NGUYEN BAO THIEN NHAN",
             card_number: "*******8888",
             card_number_raw: "86282788888",
             status: 1, status_text: "Thành công",
             note: "fake",
-            create_time: nowStr(),
-            update_time: nowStr()
+            create_time: nowStr(), update_time: nowStr()
         }];
     }
     H.forEach(r => { if (!r.card_number_raw) r.card_number_raw = String(r.card_number || '').replace(/\*/g, '') || '86282788888'; });
     window.__H = H;
 
-    // Member info (số dư)
     let M;
-    try { M = JSON.parse(localStorage.getItem(STORE_MEMBER) || 'null'); } catch { M = null; }
+    try { M = JSON.parse(localStorage.getItem(STORE_M) || 'null'); } catch { M = null; }
     if (!M || typeof M !== 'object') {
         M = {
             phone: "0777873060",
             money: 11696,
             frozen_money: 0,
-            ticket: 0,
-            coin: 0,
-            vip: 0,
+            ticket: 0, coin: 0, vip: 0,
             spread: "9B328M",
             all_withdraw: 25000,
             all_pay: 120000,
@@ -77,8 +78,8 @@
     if (!M.card_number_raw) M.card_number_raw = String(M.card_number || '').replace(/\*/g, '') || '';
     window.__M = M;
 
-    const saveW = () => { try { localStorage.setItem(STORE_WITHDRAW, JSON.stringify(window.__H)); } catch {} };
-    const saveM = () => { try { localStorage.setItem(STORE_MEMBER,   JSON.stringify(window.__M)); } catch {} };
+    const saveW = () => { try { localStorage.setItem(STORE_W, JSON.stringify(window.__H)); } catch {} };
+    const saveM = () => { try { localStorage.setItem(STORE_M, JSON.stringify(window.__M)); } catch {} };
 
     // ===== FAKE RESPONSE =====
     const fakeWithdraw = j => {
@@ -87,20 +88,10 @@
     };
     const fakeMember = j => {
         if (j && j.data && j.data.userinfo) {
-            const u = j.data.userinfo;
-            const F = window.__M;
-            // overwrite các field số dư / thống kê, giữ nguyên field khác
-            u.money        = F.money;
-            u.frozen_money = F.frozen_money;
-            u.ticket       = F.ticket;
-            u.coin         = F.coin;
-            u.vip          = F.vip;
-            u.all_withdraw = F.all_withdraw;
-            u.all_pay      = F.all_pay;
-            u.all_revenue  = F.all_revenue;
-            u.reach_status = F.reach_status;
-            u.reach_time   = F.reach_time;
-            if (F.card_number) u.card_number = F.card_number; // đã mask
+            const u = j.data.userinfo, F = window.__M;
+            ['money','frozen_money','ticket','coin','vip','all_withdraw','all_pay','all_revenue','reach_status','reach_time']
+                .forEach(k => { if (k in F) u[k] = F[k]; });
+            if (F.card_number) u.card_number = F.card_number;
             if (F.card_user)   u.card_user   = F.card_user;
         }
         return j;
@@ -157,9 +148,10 @@
     const CSS_LABEL = 'font-size:11px;color:#aaa;';
     const CSS_BOX   = 'background:#2a2a2a;padding:8px;border-radius:5px;margin-bottom:8px;display:grid;grid-template-columns:1fr 1fr;gap:5px;';
     const CSS_BTN   = 'padding:5px;background:#dc2626;color:#fff;border:0;border-radius:3px;cursor:pointer;font-family:Arial,sans-serif;';
+    const CSS_FIELD = 'display:flex;flex-direction:column;gap:2px;';
 
     function fieldRow(label, value, key, type = 'number', extra = '') {
-        return `<div style="display:flex;flex-direction:column;gap:2px;${extra}">
+        return `<div style="${CSS_FIELD}${extra}">
             <span style="${CSS_LABEL}">${label}</span>
             <input data-t="member" data-f="${key}" type="${type}" value="${value}" style="${CSS_INPUT}">
         </div>`;
@@ -206,11 +198,11 @@
                     <input data-t="w" data-i="${i}" data-f="card_number_raw" type="text" value="${r.card_number_raw || ''}" style="${CSS_INPUT}">
                     <span style="font-size:11px;color:#6cf;">Hien thi: <b>${maskCard(r.card_number_raw)}</b></span>
                 </div>
-                <div style="display:flex;flex-direction:column;gap:2px;">
+                <div style="${CSS_FIELD}">
                     <span style="${CSS_LABEL}">create_time</span>
                     <input data-t="w" data-i="${i}" data-f="create_time" type="text" value="${r.create_time}" placeholder="HH:mm DD-MM-YYYY" style="${CSS_INPUT}">
                 </div>
-                <div style="display:flex;flex-direction:column;gap:2px;">
+                <div style="${CSS_FIELD}">
                     <span style="${CSS_LABEL}">update_time</span>
                     <input data-t="w" data-i="${i}" data-f="update_time" type="text" value="${r.update_time}" placeholder="HH:mm DD-MM-YYYY" style="${CSS_INPUT}">
                 </div>
@@ -221,6 +213,77 @@
         return html;
     }
 
+    // ===== APPLY NOW: patch DOM + state không cần reload =====
+    function applyNow() {
+        const Md = window.__M;
+
+        // 1. Patch Vue 2 root instance state
+        let patched = false;
+        try {
+            const rootEl = document.querySelector('#app');
+            const vm = rootEl && rootEl.__vue__;
+            if (vm) {
+                const patch = (obj, depth = 0) => {
+                    if (!obj || typeof obj !== 'object' || depth > 6) return;
+                    for (const k of Object.keys(obj)) {
+                        if (['money','frozen_money','all_withdraw','all_pay','all_revenue','ticket','coin','vip'].includes(k)) {
+                            try { vm.$set(obj, k, Md[k]); patched = true; } catch {}
+                        } else if (typeof obj[k] === 'object' && obj[k] !== null) {
+                            patch(obj[k], depth + 1);
+                        }
+                    }
+                };
+                if (vm.$data) patch(vm.$data);
+                if (vm.$store && vm.$store.state) patch(vm.$store.state);
+                vm.$forceUpdate();
+            }
+        } catch (e) { console.warn('[PATCH] Vue2 fail:', e); }
+
+        // 2. Patch Pinia
+        try {
+            const hook = window.__VUE_DEVTOOLS_GLOBAL_HOOK__;
+            const pinia = hook && hook.apps && hook.apps[0] && hook.apps[0].app && hook.apps[0].app._context && hook.apps[0].app._context.provides && hook.apps[0].app._context.provides.pinia;
+            if (pinia && pinia.state && pinia.state.value) {
+                const patch = (obj, depth = 0) => {
+                    if (!obj || typeof obj !== 'object' || depth > 6) return;
+                    for (const k of Object.keys(obj)) {
+                        if (['money','frozen_money','all_withdraw','all_pay','all_revenue','ticket','coin','vip'].includes(k)) {
+                            try { obj[k] = Md[k]; patched = true; } catch {}
+                        } else if (typeof obj[k] === 'object' && obj[k] !== null) {
+                            patch(obj[k], depth + 1);
+                        }
+                    }
+                };
+                patch(pinia.state.value);
+            }
+        } catch (e) { console.warn('[PATCH] Pinia fail:', e); }
+
+        // 3. Patch text DOM: thay số tiền cũ bằng money mới
+        try {
+            const oldStr = String(Md.money_old || '');
+            const newStr = Number(Md.money).toLocaleString('en-US');
+            // Tìm text node có dạng số tiền
+            const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            let n, count = 0;
+            const candidates = [];
+            while ((n = walker.nextNode())) {
+                const t = n.nodeValue.trim();
+                if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(t) || /^\d{4,}(\.\d+)?$/.test(t)) {
+                    candidates.push(n);
+                }
+            }
+            // Thay candidate đầu tiên (thường là số dư chính)
+            if (candidates.length && Md.money) {
+                candidates[0].nodeValue = newStr;
+                count = 1;
+            }
+            console.log('[PATCH] DOM candidates:', candidates.length, '| replaced:', count);
+        } catch (e) { console.warn('[PATCH] DOM fail:', e); }
+
+        alert('Đã áp dụng.\nState patched: ' + (patched ? 'YES' : 'NO') + '\nNếu UI chưa đổi → bấm "Luu & Reload".');
+    }
+
+    // ===== MENU =====
     function openMenu() {
         const old = document.getElementById('__m');
         if (old) old.remove();
@@ -240,6 +303,7 @@
                     ${buildWithdrawList()}
                 </div>
                 <div style="margin-top:12px;display:flex;gap:6px;flex-wrap:wrap;">
+                    <button id="__apply" style="flex:1;padding:8px;background:#f59e0b;color:#000;border:0;border-radius:5px;cursor:pointer;font-family:Arial,sans-serif;font-weight:bold;">Ap dung ngay</button>
                     <button id="__s" style="flex:1;padding:8px;background:#16a34a;color:#fff;border:0;border-radius:5px;cursor:pointer;font-family:Arial,sans-serif;">Luu & Reload</button>
                     <button id="__c" style="flex:1;padding:8px;background:#555;color:#fff;border:0;border-radius:5px;cursor:pointer;font-family:Arial,sans-serif;">Dong</button>
                 </div>
@@ -249,7 +313,7 @@
         }
 
         function bind() {
-            // Inputs
+            // Input events
             p.querySelectorAll('input').forEach(inp => {
                 inp.addEventListener('input', () => {
                     const t = inp.dataset.t, f = inp.dataset.f, i = inp.dataset.i;
@@ -257,7 +321,10 @@
 
                     if (t === 'member') {
                         const numeric = ['money','frozen_money','ticket','coin','vip','all_withdraw','all_pay','all_revenue','reach_status','reach_time'];
-                        if (numeric.includes(f)) v = num(v);
+                        if (numeric.includes(f)) {
+                            if (f === 'money' && !window.__M.money_old) window.__M.money_old = window.__M.money;
+                            v = num(v);
+                        }
                         window.__M[f] = v;
                         if (f === 'card_number_raw') {
                             window.__M.card_number = maskCard(v);
@@ -272,13 +339,7 @@
                         window.__H[idx][f] = v;
                         if (f === 'money') window.__H[idx].amount = v;
                         if (f === 'status') window.__H[idx].status_text = ({0:'Cho',1:'Thanh cong',2:'That bai'})[v] || '?';
-                        if (f === 'card_number_raw') {
-                            window.__H[idx].card_number = maskCard(v);
-                            // cập nhật preview
-                            const box = inp.closest('div').parentElement;
-                            const prev = box.querySelector('span b');
-                            if (prev) prev.textContent = maskCard(v);
-                        }
+                        if (f === 'card_number_raw') window.__H[idx].card_number = maskCard(v);
                         saveW();
                     }
                 });
@@ -296,7 +357,7 @@
                 }
             });
 
-            // Nút xóa dòng rút
+            // Xóa dòng
             p.querySelectorAll('button[data-d]').forEach(b => {
                 b.addEventListener('click', () => {
                     window.__H.splice(+b.dataset.d, 1);
@@ -305,18 +366,16 @@
                 });
             });
 
-            // Nút thêm dòng rút
+            // Thêm dòng
             const addBtn = p.querySelector('#__add_w');
             if (addBtn) addBtn.addEventListener('click', () => {
                 const t = nowStr();
                 window.__H.push({
-                    id: Date.now(),
-                    order_sn: "W" + Date.now(),
+                    id: Date.now(), order_sn: "W" + Date.now(),
                     money: 0, amount: 0, fee: 0, net_amount: 0,
                     bank_name: "TPBank",
                     card_user: "NGUYEN BAO THIEN NHAN",
-                    card_number: "*******8888",
-                    card_number_raw: "86282788888",
+                    card_number: "*******8888", card_number_raw: "86282788888",
                     status: 1, status_text: "Thanh cong",
                     note: "fake",
                     create_time: t, update_time: t
@@ -325,13 +384,17 @@
                 renderAll();
             });
 
-            // Nút lưu
+            // Apply now
+            p.querySelector('#__apply').addEventListener('click', applyNow);
+
+            // Save + reload
             p.querySelector('#__s').addEventListener('click', () => {
                 saveW(); saveM();
                 ov.remove();
                 location.reload();
             });
-            // Nút đóng
+
+            // Close
             p.querySelector('#__c').addEventListener('click', () => ov.remove());
         }
 
@@ -345,6 +408,6 @@
         openMenu();
     });
 
-    console.log('%c[FAKE] Chan ' + TARGET_WITHDRAW + ' + ' + TARGET_MEMBER, 'color:lime;font-weight:bold');
-    console.log('%cDouble-click de mo menu (so du + lich su rut)', 'color:yellow');
+    console.log('%c[FAKE] Hook: ' + TARGET_WITHDRAW + ' + ' + TARGET_MEMBER, 'color:lime;font-weight:bold');
+    console.log('%cDouble-click de mo menu', 'color:yellow');
 })();
